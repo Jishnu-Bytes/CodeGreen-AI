@@ -1,4 +1,7 @@
+
 from analyzers.inefficient_pattern_detector import detect_inefficient_patterns
+
+
 def test_detect_redundant_list_conversion():
     code = """
 values = list([1, 2, 3])
@@ -8,6 +11,22 @@ values = list([1, 2, 3])
 
     assert any(
         item["type"] == "redundant_list_conversion"
+        for item in result
+    )
+
+
+def test_detect_list_conversion_of_named_iterable_in_for_loop():
+    code = """
+def process_names(names):
+    for name in list(names):
+        print(name)
+"""
+
+    result = detect_inefficient_patterns(code)
+
+    assert any(
+        item["type"] == "redundant_list_conversion"
+        and item["line"] == 3
         for item in result
     )
 
@@ -97,4 +116,3 @@ for item in ["a", "b", "c"]:
         item["type"] == "repeated_concatenation"
         for item in suggestions
     )
-

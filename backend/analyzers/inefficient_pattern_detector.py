@@ -29,6 +29,10 @@ class InefficientPatternVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_For(self, node):
+        # Visit the iterable expression, including list(names).
+        self.visit(node.iter)
+        self.visit(node.target)
+
         self.loop_depth += 1
 
         for statement in node.body:
@@ -40,6 +44,8 @@ class InefficientPatternVisitor(ast.NodeVisitor):
         self.loop_depth -= 1
 
     def visit_While(self, node):
+        self.visit(node.test)
+
         self.loop_depth += 1
 
         for statement in node.body:
@@ -55,18 +61,32 @@ class InefficientPatternVisitor(ast.NodeVisitor):
             isinstance(node.func, ast.Name)
             and node.func.id == "list"
             and len(node.args) == 1
-            and isinstance(node.args[0], ast.List)
             and not node.keywords
         ):
-            self.suggestions.append({
-                "type": "redundant_list_conversion",
-                "severity": "low",
-                "line": node.lineno,
-                "description": (
-                    "list() is wrapping a list literal. "
-                    "Consider using the list literal directly."
-                )
-            })
+            argument = node.args[0]
+
+            if isinstance(argument, ast.List):
+                self.suggestions.append({
+                    "type": "redundant_list_conversion",
+                    "severity": "low",
+                    "line": node.lineno,
+                    "description": (
+                        "list() is wrapping a list literal. "
+                        "Consider using the list literal directly."
+                    )
+                })
+
+            elif isinstance(argument, ast.Name):
+                self.suggestions.append({
+                    "type": "redundant_list_conversion",
+                    "severity": "low",
+                    "line": node.lineno,
+                    "description": (
+                        f"list() converts '{argument.id}' into a new list. "
+                        "If a separate list copy is not required, "
+                        "consider iterating over the original iterable."
+                    )
+                })
 
         if (
             self.loop_depth > 0
