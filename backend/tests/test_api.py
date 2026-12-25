@@ -112,7 +112,6 @@ def test_unsupported_runtime_language():
     assert data["diagnostics"] == []
 
 
-
 def test_analyze_project_detects_unused_imported_function():
     response = client.post(
         "/analyze-project",
@@ -156,12 +155,73 @@ def test_analyze_project_detects_unused_imported_function():
         for diagnostic in optimization["diagnostics"]
     )
 
-   
-   
-    # Temporary diagnostic output to inspect the actual response.
-    print("\nUTILS RESULT:")
-    print(utils_result)
 
-    # Confirm that the file was analyzed successfully.
-    assert utils_result["status"] == "success"
+def test_analyze_project_rejects_duplicate_filenames():
+    response = client.post(
+        "/analyze-project",
+        files=[
+            (
+                "files",
+                (
+                    "helper.py",
+                    b"def calculate_price():\n    return 100",
+                    "text/x-python"
+                )
+            ),
+            (
+                "files",
+                (
+                    "helper.py",
+                    b"def calculate_tax():\n    return 18",
+                    "text/x-python"
+                )
+            ),
+            (
+                "files",
+                (
+                    "main.py",
+                    (
+                        b"from helper import calculate_price\n"
+                        b"print(calculate_price())"
+                    ),
+                    "text/x-python"
+                )
+            )
+        ]
+    )
 
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["status"] == "partial_success"
+    assert data["files_received"] == 3
+    assert data["files_analyzed"] == 2
+    assert data["successful_files"] == 2
+    assert data["failed_files"] == 1
+
+    duplicate_results = [
+        item for item in data["results"]
+        if (
+            item["filename"] == "helper.py"
+            and item["status"] == "error"
+        )
+    ]
+
+    assert len(duplicate_results) == 1
+
+    assert "Duplicate filename" in duplicate_results[0]["message"]
+
+    successful_helper = next(
+        item for item in data["results"]
+        if (
+            item["filename"] == "helper.py"
+            and item["status"] == "success"
+        )
+    )
+
+    assert successful_helper["optimization_analysis"]["metrics"][
+        "unused_function_count"
+    ] == 0
+
+    assert data["dependency_analysis"]["total_files"] == 2

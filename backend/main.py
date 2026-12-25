@@ -145,6 +145,7 @@ async def analyze_project(files: list[UploadFile] = File(...)):
     results = []
     project_files = {}
     valid_project_entries = []
+    seen_filenames = set()
 
     files_analyzed = 0
     successful_files = 0
@@ -160,14 +161,12 @@ async def analyze_project(files: list[UploadFile] = File(...)):
 
     try:
         # STEP 1: Read and validate every uploaded file.
-        # Build the complete project mapping before optimization.
 
         for file in files:
             filename = file.filename or ""
             normalized = filename.replace("\\", "/")
             path = PurePosixPath(normalized)
 
-            # Validate uploaded file path.
             if (
                 not filename
                 or path.is_absolute()
@@ -182,7 +181,6 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                 failed_files += 1
                 continue
 
-            # Currently, only Python files are supported.
             if path.suffix.lower() != ".py":
                 results.append({
                     "filename": normalized,
@@ -191,6 +189,23 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                 })
                 failed_files += 1
                 continue
+
+            # Reject duplicate normalized filenames.
+            filename_key = normalized.casefold()
+
+            if filename_key in seen_filenames:
+                results.append({
+                    "filename": normalized,
+                    "status": "error",
+                    "message": (
+                        "Duplicate filename in uploaded project. "
+                        "Each uploaded file must have a unique path."
+                    )
+                })
+                failed_files += 1
+                continue
+
+            seen_filenames.add(filename_key)
 
             content = await file.read()
 
@@ -216,7 +231,6 @@ async def analyze_project(files: list[UploadFile] = File(...)):
 
             files_analyzed += 1
 
-            # Store all decoded Python files.
             project_files[normalized] = code
 
             valid_project_entries.append({
@@ -224,14 +238,12 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                 "code": code
             })
 
-        # STEP 2: Analyze files after the complete project
-        # source mapping has been constructed.
+        # STEP 2: Analyze valid project files.
 
         for entry in valid_project_entries:
             normalized = entry["filename"]
             code = entry["code"]
 
-            # Syntax analysis.
             syntax_result = analyze_syntax(code)
 
             if syntax_result.get("status") != "success":
@@ -262,17 +274,14 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                 failed_files += 1
                 continue
 
-            # Runtime-risk analysis.
             runtime_result = detect_runtime_risks(code)
 
-            # Project-aware optimization analysis.
             optimization_result = analyze_optimization(
                 code,
                 "python",
                 project_files=project_files
             )
 
-            # Aggregate code metrics.
             optimization_metrics = optimization_result.get(
                 "metrics", {}
             )
@@ -285,17 +294,14 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                 "total_characters", 0
             )
 
-            # Aggregate runtime risks.
             total_runtime_risks += len(
                 runtime_result.get("risks", [])
             )
 
-            # Aggregate optimization findings.
             total_optimization_findings += len(
                 optimization_result.get("suggestions", [])
             )
 
-            # Aggregate quality scores.
             quality_report = optimization_result.get(
                 "quality_report", {}
             )
@@ -316,12 +322,14 @@ async def analyze_project(files: list[UploadFile] = File(...)):
 
             successful_files += 1
 
-        # STEP 3: Project dependency analysis.
+        # STEP 3: Dependency analysis.
+
         dependency_result = analyze_project_dependencies(
             project_files
         )
 
-        # STEP 4: Calculate average quality score.
+        # STEP 4: Average quality score.
+
         average_quality_score = (
             round(
                 total_quality_score / quality_score_count,
@@ -331,7 +339,8 @@ async def analyze_project(files: list[UploadFile] = File(...)):
             else None
         )
 
-        # STEP 5: Extract dependency metrics.
+        # STEP 5: Dependency metrics.
+
         dependency_metrics = {
             "total_dependency_links": dependency_result.get(
                 "total_dependencies", 0
@@ -350,7 +359,8 @@ async def analyze_project(files: list[UploadFile] = File(...)):
             )
         }
 
-        # STEP 6: Determine overall project status.
+        # STEP 6: Overall project status.
+
         if failed_files == 0:
             overall_status = "success"
         elif successful_files > 0:
