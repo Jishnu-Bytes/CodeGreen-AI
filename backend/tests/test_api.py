@@ -164,3 +164,4 @@ def test_analyze_project_detects_unused_imported_function():
 
     # Confirm that the file was analyzed successfully.
     assert utils_result["status"] == "success"
+

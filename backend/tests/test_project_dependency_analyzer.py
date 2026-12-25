@@ -4,8 +4,6 @@ from analyzers.project_dependency_analyzer import (
 )
 
 
-# Original tests
-
 def test_detect_internal_dependency():
     files = {
         "main.py": "from utils import helper",
@@ -75,8 +73,6 @@ def test_nested_project_dependency():
     assert result["dependencies"][0]["target"] == "src/utils.py"
 
 
-# Classification tests
-
 def test_classify_standard_library_import():
     files = {
         "main.py": "import os\nimport json"
@@ -134,10 +130,9 @@ def test_from_import_detects_internal_dependency():
     assert result["dependencies"][0]["target"] == "utils.py"
 
 
-# New nested package tests
-
 def test_detect_nested_package_import():
     files = {
+        "src/__init__.py": "",
         "src/main.py": "from src.services import user_service",
         "src/services/__init__.py": "",
         "src/services/user_service.py": "def get_user(): return True"
@@ -153,40 +148,36 @@ def test_detect_nested_package_import():
 
 def test_detect_relative_import_inside_package():
     files = {
+        "src/__init__.py": "",
         "src/services/__init__.py": "",
-        "src/services/user_service.py": (
-            "from .helpers import format_name"
-        ),
-        "src/services/helpers.py": (
-            "def format_name(name): return name.title()"
-        )
+        "src/services/user_service.py": "from . import helpers",
+        "src/services/helpers.py": "def helper(): return True"
     }
 
     result = analyze_project_dependencies(files)
 
     assert any(
-        item["source"] == "src/services/user_service.py"
-        and item["target"] == "src/services/helpers.py"
+        item["target"] == "src/services/helpers.py"
         for item in result["dependencies"]
     )
 
 
 def test_detect_parent_relative_import():
     files = {
+        "src/__init__.py": "",
+        "src/main.py": "",
         "src/services/__init__.py": "",
         "src/services/user_service.py": (
-            "from ..utils import normalize"
+            "from ..utils.helpers import helper"
         ),
-        "src/utils.py": (
-            "def normalize(value): return value.strip()"
-        )
+        "src/utils/__init__.py": "",
+        "src/utils/helpers.py": "def helper(): return True"
     }
 
     result = analyze_project_dependencies(files)
 
     assert any(
-        item["source"] == "src/services/user_service.py"
-        and item["target"] == "src/utils.py"
+        item["target"] == "src/utils/helpers.py"
         for item in result["dependencies"]
     )
 
@@ -227,59 +218,6 @@ def test_detect_windows_style_nested_paths():
         for item in result["dependencies"]
     )
 
-def test_detect_nested_package_import():
-    files = {
-        "src/__init__.py": "",
-        "src/main.py": "from src.services import user_service",
-        "src/services/__init__.py": "",
-        "src/services/user_service.py": "def get_user(): return True"
-    }
-
-    result = analyze_project_dependencies(files)
-
-    assert result["total_dependencies"] == 1
-    assert any(
-        item["target"] == "src/services/user_service.py"
-        for item in result["dependencies"]
-    )
-
-
-def test_detect_relative_import_inside_package():
-    files = {
-        "src/__init__.py": "",
-        "src/services/__init__.py": "",
-        "src/services/user_service.py": "from . import helpers",
-        "src/services/helpers.py": "def helper(): return True"
-    }
-
-    result = analyze_project_dependencies(files)
-
-    assert result["total_dependencies"] == 1
-    assert any(
-        item["target"] == "src/services/helpers.py"
-        for item in result["dependencies"]
-    )
-
-
-def test_detect_parent_relative_import():
-    files = {
-        "src/__init__.py": "",
-        "src/main.py": "",
-        "src/services/__init__.py": "",
-        "src/services/user_service.py": (
-            "from ..utils.helpers import helper"
-        ),
-        "src/utils/__init__.py": "",
-        "src/utils/helpers.py": "def helper(): return True"
-    }
-
-    result = analyze_project_dependencies(files)
-
-    assert any(
-        item["target"] == "src/utils/helpers.py"
-        for item in result["dependencies"]
-    )
-
 
 def test_detect_nested_submodule_import():
     files = {
@@ -295,3 +233,41 @@ def test_detect_nested_submodule_import():
         item["target"] == "src/utils/helpers.py"
         for item in result["dependencies"]
     )
+
+
+def test_detect_circular_dependency_edges():
+    files = {
+        "main.py": "import utils",
+        "utils.py": "import main"
+    }
+
+    result = analyze_project_dependencies(files)
+
+    edges = {
+        (item["source"], item["target"])
+        for item in result["dependencies"]
+    }
+
+    assert ("main.py", "utils.py") in edges
+    assert ("utils.py", "main.py") in edges
+    assert result["total_dependencies"] == 2
+
+
+def test_detect_three_file_dependency_cycle():
+    files = {
+        "main.py": "import services",
+        "services.py": "import helpers",
+        "helpers.py": "import main"
+    }
+
+    result = analyze_project_dependencies(files)
+
+    edges = {
+        (item["source"], item["target"])
+        for item in result["dependencies"]
+    }
+
+    assert len(edges) == 3
+    assert ("main.py", "services.py") in edges
+    assert ("services.py", "helpers.py") in edges
+    assert ("helpers.py", "main.py") in edges

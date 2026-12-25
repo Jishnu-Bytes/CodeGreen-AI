@@ -56,6 +56,55 @@ def _find_internal_module(imported_module, module_to_file):
     return module_to_file.get(imported_module)
 
 
+def _find_circular_dependencies(dependencies: list) -> list:
+    """Find simple directed dependency cycles in a project."""
+    graph = {}
+
+    for dependency in dependencies:
+        source = dependency["source"]
+        target = dependency["target"]
+
+        graph.setdefault(source, set()).add(target)
+        graph.setdefault(target, set())
+
+    cycles = []
+
+    # Starting each search at the lexicographically smallest node
+    # in a cycle avoids reporting the same cycle from every rotation.
+    for start in sorted(graph):
+        path = [start]
+        visited = {start}
+
+        def search(current):
+            for neighbor in sorted(graph[current]):
+                if neighbor == start and len(path) > 1:
+                    cycles.append(path.copy() + [start])
+                    continue
+
+                # Only visit nodes >= start. This ensures that
+                # start is the smallest node in each reported cycle.
+                if neighbor < start or neighbor in visited:
+                    continue
+
+                visited.add(neighbor)
+                path.append(neighbor)
+
+                search(neighbor)
+
+                path.pop()
+                visited.remove(neighbor)
+
+        search(start)
+
+    return [
+        {
+            "cycle": cycle,
+            "severity": "warning"
+        }
+        for cycle in cycles
+    ]
+
+
 def analyze_project_dependencies(files: dict) -> dict:
     """Analyze imports and dependencies across Python project files."""
 
@@ -67,6 +116,8 @@ def analyze_project_dependencies(files: dict) -> dict:
             "total_dependencies": 0,
             "dependencies": [],
             "internal_dependencies": [],
+            "circular_dependency_count": 0,
+            "circular_dependencies": [],
             "standard_library_imports": [],
             "third_party_imports": [],
             "external_imports": [],
@@ -111,7 +162,10 @@ def analyze_project_dependencies(files: dict) -> dict:
 
         current_module = _module_name(filename)
 
-        if filename.replace("\\", "/").endswith("/__init__.py") or filename == "__init__.py":
+        if (
+            filename.replace("\\", "/").endswith("/__init__.py")
+            or filename == "__init__.py"
+        ):
             current_package = current_module
         else:
             current_package = current_module.rpartition(".")[0]
@@ -140,8 +194,8 @@ def analyze_project_dependencies(files: dict) -> dict:
                     })
                     continue
 
-                # If an imported name is an actual project submodule,
-                # prefer that submodule over its package initializer.
+                # Prefer actual project submodules over package
+                # initializer files for "from package import module".
                 submodules = []
 
                 for alias in node.names:
@@ -218,6 +272,18 @@ def analyze_project_dependencies(files: dict) -> dict:
     third_party_imports = remove_duplicates(third_party_imports)
     unresolved_imports = remove_duplicates(unresolved_imports)
 
+    circular_dependencies = _find_circular_dependencies(dependencies)
+
+    for circular_dependency in circular_dependencies:
+        diagnostics.append({
+            "code": "DEP003",
+            "severity": "warning",
+            "message": (
+                "Circular dependency detected: "
+                + " -> ".join(circular_dependency["cycle"])
+            )
+        })
+
     external_imports = standard_library_imports + third_party_imports
 
     return {
@@ -226,6 +292,8 @@ def analyze_project_dependencies(files: dict) -> dict:
         "total_dependencies": len(dependencies),
         "dependencies": dependencies,
         "internal_dependencies": dependencies,
+        "circular_dependency_count": len(circular_dependencies),
+        "circular_dependencies": circular_dependencies,
         "standard_library_imports": standard_library_imports,
         "third_party_imports": third_party_imports,
         "external_imports": external_imports,
