@@ -394,4 +394,8 @@ License information will be added once the project license is selected.
 
 ---
 
+
 **CodeGreen AI — Analyze Better. Optimize Smarter. Build Greener. 🌱**
+
+<img width="560" height="380" alt="image" src="https://github.com/user-attachments/assets/f2b4ca04-a0d3-4eb3-9af7-98f53865d491" />
+
