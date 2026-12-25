@@ -75,7 +75,7 @@ def test_nested_project_dependency():
     assert result["dependencies"][0]["target"] == "src/utils.py"
 
 
-# New classification tests
+# Classification tests
 
 def test_classify_standard_library_import():
     files = {
@@ -132,3 +132,166 @@ def test_from_import_detects_internal_dependency():
 
     assert result["total_dependencies"] == 1
     assert result["dependencies"][0]["target"] == "utils.py"
+
+
+# New nested package tests
+
+def test_detect_nested_package_import():
+    files = {
+        "src/main.py": "from src.services import user_service",
+        "src/services/__init__.py": "",
+        "src/services/user_service.py": "def get_user(): return True"
+    }
+
+    result = analyze_project_dependencies(files)
+
+    assert any(
+        item["target"] == "src/services/user_service.py"
+        for item in result["dependencies"]
+    )
+
+
+def test_detect_relative_import_inside_package():
+    files = {
+        "src/services/__init__.py": "",
+        "src/services/user_service.py": (
+            "from .helpers import format_name"
+        ),
+        "src/services/helpers.py": (
+            "def format_name(name): return name.title()"
+        )
+    }
+
+    result = analyze_project_dependencies(files)
+
+    assert any(
+        item["source"] == "src/services/user_service.py"
+        and item["target"] == "src/services/helpers.py"
+        for item in result["dependencies"]
+    )
+
+
+def test_detect_parent_relative_import():
+    files = {
+        "src/services/__init__.py": "",
+        "src/services/user_service.py": (
+            "from ..utils import normalize"
+        ),
+        "src/utils.py": (
+            "def normalize(value): return value.strip()"
+        )
+    }
+
+    result = analyze_project_dependencies(files)
+
+    assert any(
+        item["source"] == "src/services/user_service.py"
+        and item["target"] == "src/utils.py"
+        for item in result["dependencies"]
+    )
+
+
+def test_detect_relative_import_from_package_init():
+    files = {
+        "src/services/__init__.py": (
+            "from .user_service import get_user"
+        ),
+        "src/services/user_service.py": (
+            "def get_user(): return True"
+        )
+    }
+
+    result = analyze_project_dependencies(files)
+
+    assert any(
+        item["source"] == "src/services/__init__.py"
+        and item["target"] == "src/services/user_service.py"
+        for item in result["dependencies"]
+    )
+
+
+def test_detect_windows_style_nested_paths():
+    files = {
+        "src\\services\\user_service.py": (
+            "from .helpers import format_name"
+        ),
+        "src\\services\\helpers.py": (
+            "def format_name(name): return name.title()"
+        )
+    }
+
+    result = analyze_project_dependencies(files)
+
+    assert any(
+        item["target"] == "src\\services\\helpers.py"
+        for item in result["dependencies"]
+    )
+
+def test_detect_nested_package_import():
+    files = {
+        "src/__init__.py": "",
+        "src/main.py": "from src.services import user_service",
+        "src/services/__init__.py": "",
+        "src/services/user_service.py": "def get_user(): return True"
+    }
+
+    result = analyze_project_dependencies(files)
+
+    assert result["total_dependencies"] == 1
+    assert any(
+        item["target"] == "src/services/user_service.py"
+        for item in result["dependencies"]
+    )
+
+
+def test_detect_relative_import_inside_package():
+    files = {
+        "src/__init__.py": "",
+        "src/services/__init__.py": "",
+        "src/services/user_service.py": "from . import helpers",
+        "src/services/helpers.py": "def helper(): return True"
+    }
+
+    result = analyze_project_dependencies(files)
+
+    assert result["total_dependencies"] == 1
+    assert any(
+        item["target"] == "src/services/helpers.py"
+        for item in result["dependencies"]
+    )
+
+
+def test_detect_parent_relative_import():
+    files = {
+        "src/__init__.py": "",
+        "src/main.py": "",
+        "src/services/__init__.py": "",
+        "src/services/user_service.py": (
+            "from ..utils.helpers import helper"
+        ),
+        "src/utils/__init__.py": "",
+        "src/utils/helpers.py": "def helper(): return True"
+    }
+
+    result = analyze_project_dependencies(files)
+
+    assert any(
+        item["target"] == "src/utils/helpers.py"
+        for item in result["dependencies"]
+    )
+
+
+def test_detect_nested_submodule_import():
+    files = {
+        "src/__init__.py": "",
+        "src/main.py": "from src.utils import helpers",
+        "src/utils/__init__.py": "",
+        "src/utils/helpers.py": "def helper(): return True"
+    }
+
+    result = analyze_project_dependencies(files)
+
+    assert any(
+        item["target"] == "src/utils/helpers.py"
+        for item in result["dependencies"]
+    )
