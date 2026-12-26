@@ -20,6 +20,7 @@ from analyzers.infinite_loop_detector import detect_infinite_loops
 from analyzers.quality_scorer import calculate_quality_score
 from analyzers.analysis_summary import build_analysis_summary
 from analyzers.code_review import build_code_review
+from analyzers.quality_dashboard import build_quality_dashboard
 
 
 def analyze_optimization(
@@ -265,6 +266,14 @@ def analyze_optimization(
     # 20. Build explainable code review.
     code_review = build_code_review(diagnostics)
 
+    # 21. Build frontend-ready quality dashboard data.
+    quality_dashboard = build_quality_dashboard(
+        metrics=metrics,
+        quality_report=quality_report,
+        diagnostics=diagnostics,
+        analysis_summary=analysis_summary
+    )
+
     return {
         "status": "success",
         "language": language,
@@ -273,6 +282,7 @@ def analyze_optimization(
         "quality_report": quality_report,
         "analysis_summary": analysis_summary,
         "code_review": code_review,
+        "quality_dashboard": quality_dashboard,
         "diagnostics": diagnostics,
         "suggestions": suggestions
     }

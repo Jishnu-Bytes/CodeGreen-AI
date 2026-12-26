@@ -473,3 +473,94 @@ def test_analyze_project_includes_code_review():
         optimization["code_review"]["findings"],
         list
     )
+
+
+def test_optimize_endpoint_returns_quality_dashboard():
+    response = client.post(
+        "/optimize",
+        json={
+            "code": (
+                "def calculate_total(items):\n"
+                "    total = 0\n"
+                "    for item in items:\n"
+                "        unused_value = item\n"
+                "        total += item\n"
+                "    return total\n"
+            ),
+            "language": "python"
+        }
+    )
+
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["status"] == "success"
+    assert "quality_dashboard" in data
+
+    dashboard = data["quality_dashboard"]
+
+    assert "overview" in dashboard
+    assert "quality_indicators" in dashboard
+    assert "finding_statistics" in dashboard
+    assert "code_metrics" in dashboard
+    assert "complexity_metrics" in dashboard
+    assert "maintainability_metrics" in dashboard
+
+    assert (
+        dashboard["quality_indicators"]["score_type"]
+        == "heuristic"
+    )
+
+    assert (
+        dashboard["finding_statistics"]["total_diagnostics"]
+        >= 1
+    )
+
+
+def test_analyze_project_includes_quality_dashboard():
+    response = client.post(
+        "/analyze-project",
+        files=[
+            (
+                "files",
+                (
+                    "main.py",
+                    (
+                        b"def calculate_total(items):\n"
+                        b"    total = 0\n"
+                        b"    for item in items:\n"
+                        b"        unused_value = item\n"
+                        b"        total += item\n"
+                        b"    return total"
+                    ),
+                    "text/x-python"
+                )
+            )
+        ]
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+    assert data["status"] == "success"
+
+    result = next(
+        item for item in data["results"]
+        if item["filename"] == "main.py"
+    )
+
+    optimization = result["optimization_analysis"]
+
+    assert optimization["status"] == "success"
+    assert "quality_dashboard" in optimization
+
+    dashboard = optimization["quality_dashboard"]
+
+    assert "quality_indicators" in dashboard
+    assert "finding_statistics" in dashboard
+    assert "code_metrics" in dashboard
+
+    assert (
+        dashboard["quality_indicators"]["score_type"]
+        == "heuristic"
+    )
