@@ -1,5 +1,6 @@
 
 from pathlib import PurePosixPath
+import re
 
 from fastapi import FastAPI, UploadFile, File
 from pydantic import BaseModel
@@ -12,6 +13,11 @@ from analyzers.project_dependency_analyzer import (
 )
 
 
+# Upload security limits
+MAX_FILE_SIZE = 2 * 1024 * 1024       # 2 MB
+MAX_PROJECT_FILES = 20
+MAX_PROJECT_SIZE = 10 * 1024 * 1024  # 10 MB
+
 app = FastAPI(
     title="CodeGreen AI",
     description="AI-powered code analysis, debugging and optimization platform.",
@@ -22,6 +28,49 @@ app = FastAPI(
 class CodeRequest(BaseModel):
     code: str
     language: str = "python"
+
+
+def validate_filename(filename: str) -> tuple[bool, str, str]:
+    """Validate and normalize an uploaded filename."""
+
+    if not filename:
+        return False, "", "Filename is required."
+
+    normalized = filename.replace("\\", "/")
+
+    if (
+        "\x00" in normalized
+        or any(ord(char) < 32 for char in normalized)
+        or len(normalized) > 1024
+    ):
+        return False, normalized, "Invalid file path."
+
+    path = PurePosixPath(normalized)
+    parts = normalized.split("/")
+
+    if (
+        path.is_absolute()
+        or any(part in ("", ".", "..") for part in parts)
+        or ":" in normalized
+        or any(len(part) > 255 for part in parts)
+    ):
+        return False, normalized, "Invalid file path."
+
+    return True, normalized, ""
+
+
+async def read_limited_file(
+    file: UploadFile,
+    limit: int
+) -> tuple[bytes | None, str | None]:
+    """Read at most limit + 1 bytes to detect oversized uploads."""
+
+    content = await file.read(limit + 1)
+
+    if len(content) > limit:
+        return None, "Uploaded file exceeds the allowed size limit."
+
+    return content, None
 
 
 @app.get("/")
@@ -88,16 +137,34 @@ def optimize(request: CodeRequest):
 async def analyze_file(file: UploadFile = File(...)):
     filename = file.filename or ""
 
-    if not filename.lower().endswith(".py"):
-        return {
-            "status": "not_implemented",
-            "filename": filename,
-            "message": "Only Python (.py) files are supported currently.",
-            "diagnostics": []
-        }
-
     try:
-        content = await file.read()
+        valid, normalized, error = validate_filename(filename)
+
+        if not valid:
+            return {
+                "status": "error",
+                "filename": filename,
+                "message": error,
+                "diagnostics": []
+            }
+
+        if PurePosixPath(normalized).suffix.lower() != ".py":
+            return {
+                "status": "not_implemented",
+                "filename": filename,
+                "message": "Only Python (.py) files are supported currently.",
+                "diagnostics": []
+            }
+
+        content, error = await read_limited_file(file, MAX_FILE_SIZE)
+
+        if error:
+            return {
+                "status": "error",
+                "filename": filename,
+                "message": error,
+                "diagnostics": []
+            }
 
         if not content:
             return {
@@ -117,11 +184,9 @@ async def analyze_file(file: UploadFile = File(...)):
                 "diagnostics": []
             }
 
-        result = analyze_syntax(code)
-
         return {
             "filename": filename,
-            "analysis": result
+            "analysis": analyze_syntax(code)
         }
 
     finally:
@@ -142,46 +207,62 @@ async def analyze_project(files: list[UploadFile] = File(...)):
             "results": []
         }
 
-    results = []
-    project_files = {}
-    valid_project_entries = []
-    seen_filenames = set()
-
-    files_analyzed = 0
-    successful_files = 0
-    failed_files = 0
-
-    total_lines = 0
-    total_characters = 0
-    total_runtime_risks = 0
-    total_optimization_findings = 0
-
-    total_quality_score = 0
-    quality_score_count = 0
-
     try:
-        # STEP 1: Read and validate every uploaded file.
+        if len(files) > MAX_PROJECT_FILES:
+            return {
+                "status": "error",
+                "message": (
+                    f"Project upload exceeds the maximum of "
+                    f"{MAX_PROJECT_FILES} files."
+                ),
+                "files_received": len(files),
+                "files_analyzed": 0,
+                "successful_files": 0,
+                "failed_files": len(files),
+                "results": [
+                    {
+                        "filename": file.filename or "",
+                        "status": "error",
+                        "message": "Project file-count limit exceeded."
+                    }
+                    for file in files
+                ]
+            }
+
+        results = []
+        project_files = {}
+        valid_project_entries = []
+        seen_filenames = set()
+
+        files_analyzed = 0
+        successful_files = 0
+        failed_files = 0
+        total_upload_bytes = 0
+
+        total_lines = 0
+        total_characters = 0
+        total_runtime_risks = 0
+        total_optimization_findings = 0
+        total_quality_score = 0
+        quality_score_count = 0
+
+        # STEP 1: Read and validate uploaded files.
 
         for file in files:
             filename = file.filename or ""
-            normalized = filename.replace("\\", "/")
-            path = PurePosixPath(normalized)
 
-            if (
-                not filename
-                or path.is_absolute()
-                or ".." in path.parts
-                or ":" in filename
-            ):
+            valid, normalized, error = validate_filename(filename)
+
+            if not valid:
                 results.append({
                     "filename": filename,
                     "status": "error",
-                    "message": "Invalid file path."
+                    "message": error
                 })
                 failed_files += 1
                 continue
 
-            if path.suffix.lower() != ".py":
+            if PurePosixPath(normalized).suffix.lower() != ".py":
                 results.append({
                     "filename": normalized,
                     "status": "not_implemented",
@@ -190,7 +271,6 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                 failed_files += 1
                 continue
 
-            # Reject duplicate normalized filenames.
             filename_key = normalized.casefold()
 
             if filename_key in seen_filenames:
@@ -207,7 +287,41 @@ async def analyze_project(files: list[UploadFile] = File(...)):
 
             seen_filenames.add(filename_key)
 
-            content = await file.read()
+            remaining_project_size = (
+                MAX_PROJECT_SIZE - total_upload_bytes
+            )
+
+            allowed_size = min(
+                MAX_FILE_SIZE,
+                remaining_project_size
+            )
+
+            content, error = await read_limited_file(
+                file,
+                allowed_size
+            )
+
+            if error:
+                if remaining_project_size < MAX_FILE_SIZE:
+                    message = (
+                        "Project upload exceeds the maximum total "
+                        "size of 10 MB."
+                    )
+                else:
+                    message = (
+                        "Uploaded file exceeds the maximum file "
+                        "size of 2 MB."
+                    )
+
+                results.append({
+                    "filename": normalized,
+                    "status": "error",
+                    "message": message
+                })
+                failed_files += 1
+                continue
+
+            total_upload_bytes += len(content)
 
             if not content:
                 results.append({
@@ -230,7 +344,6 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                 continue
 
             files_analyzed += 1
-
             project_files[normalized] = code
 
             valid_project_entries.append({
@@ -286,10 +399,7 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                 "metrics", {}
             )
 
-            total_lines += optimization_metrics.get(
-                "total_lines", 0
-            )
-
+            total_lines += optimization_metrics.get("total_lines", 0)
             total_characters += optimization_metrics.get(
                 "total_characters", 0
             )
@@ -374,7 +484,6 @@ async def analyze_project(files: list[UploadFile] = File(...)):
             "files_analyzed": files_analyzed,
             "successful_files": successful_files,
             "failed_files": failed_files,
-
             "project_metrics": {
                 "total_lines": total_lines,
                 "total_characters": total_characters,
@@ -385,13 +494,10 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                 "average_quality_score": average_quality_score,
                 "dependencies": dependency_metrics
             },
-
             "dependency_analysis": dependency_result,
-
             "results": results
         }
 
     finally:
         for file in files:
-            if not file.file.closed:
-                await file.close()
+            await file.close()
