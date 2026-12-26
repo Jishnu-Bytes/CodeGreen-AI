@@ -17,6 +17,7 @@ def test_home_endpoint():
 
     assert response.status_code == 200
     assert response.json()["project"] == "CodeGreen AI"
+    assert response.json()["version"] == "0.10.0"
 
 
 def test_analyze_endpoint():
@@ -208,6 +209,111 @@ def test_analyze_project_rejects_duplicate_filenames():
 
 
 # ---------------------------------------------------------
+# Auto-fix API tests
+# ---------------------------------------------------------
+
+def test_auto_fix_endpoint():
+    code = "values = list([1, 2, 3])\n"
+
+    response = client.post(
+        "/auto-fix",
+        json={"code": code, "language": "python"}
+    )
+
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["status"] == "success"
+    assert data["language"] == "python"
+    assert data["original_code"] == code
+    assert data["fixed_code"] == "values = [1, 2, 3]\n"
+    assert len(data["changes"]) == 1
+    assert data["diff"]
+
+
+def test_auto_fix_returns_no_fixes_when_not_applicable():
+    code = "values = list(original_values)\n"
+
+    response = client.post(
+        "/auto-fix",
+        json={"code": code, "language": "python"}
+    )
+
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["status"] == "no_fixes_available"
+    assert data["fixed_code"] == code
+    assert data["changes"] == []
+    assert data["diff"] == ""
+
+
+def test_auto_fix_rejects_empty_code():
+    response = client.post(
+        "/auto-fix",
+        json={"code": "", "language": "python"}
+    )
+
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["status"] == "error"
+    assert data["fixed_code"] == ""
+    assert data["changes"] == []
+
+
+def test_auto_fix_rejects_unsupported_language():
+    code = "int main() {}"
+
+    response = client.post(
+        "/auto-fix",
+        json={"code": code, "language": "c"}
+    )
+
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["status"] == "not_implemented"
+    assert data["language"] == "c"
+    assert data["fixed_code"] == code
+    assert data["changes"] == []
+
+
+def test_auto_fix_handles_invalid_python_syntax():
+    code = "values = list([1, 2]\n"
+
+    response = client.post(
+        "/auto-fix",
+        json={"code": code, "language": "python"}
+    )
+
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["status"] == "syntax_error"
+    assert data["fixed_code"] == code
+    assert data["changes"] == []
+
+
+def test_auto_fix_handles_unexpected_engine_exception(monkeypatch):
+    def failing_engine(code):
+        raise RuntimeError("Internal test exception")
+
+    monkeypatch.setattr(main, "build_auto_fixes", failing_engine)
+
+    response = client.post(
+        "/auto-fix",
+        json={
+            "code": "values = list([1, 2])",
+            "language": "python"
+        }
+    )
+
+    assert response.status_code == 500
+    assert response.json()["status"] == "error"
+
+
+# ---------------------------------------------------------
 # Error-handling regression tests
 # ---------------------------------------------------------
 
@@ -321,6 +427,10 @@ def test_project_analysis_continues_after_one_file_fails(monkeypatch):
     assert successful_result["status"] == "success"
 
 
+# ---------------------------------------------------------
+# Analysis summary API tests
+# ---------------------------------------------------------
+
 def test_optimize_endpoint_returns_analysis_summary():
     response = client.post(
         "/optimize",
@@ -337,7 +447,6 @@ def test_optimize_endpoint_returns_analysis_summary():
 
     assert response.status_code == 200
     assert data["status"] == "success"
-
     assert "analysis_summary" in data
 
     summary = data["analysis_summary"]
@@ -350,14 +459,8 @@ def test_optimize_endpoint_returns_analysis_summary():
     assert "recommended_priorities" in summary
 
     assert summary["quality_assessment"]["score_type"] == "heuristic"
-
-    assert "cyclomatic_complexity" in (
-        summary["metric_highlights"]
-    )
-
-    assert "maintainability_index" in (
-        summary["metric_highlights"]
-    )
+    assert "cyclomatic_complexity" in summary["metric_highlights"]
+    assert "maintainability_index" in summary["metric_highlights"]
 
 
 def test_analyze_project_includes_analysis_summary():
@@ -378,7 +481,6 @@ def test_analyze_project_includes_analysis_summary():
     assert response.status_code == 200
 
     data = response.json()
-
     assert data["status"] == "success"
 
     result = next(
@@ -395,6 +497,11 @@ def test_analyze_project_includes_analysis_summary():
         optimization["analysis_summary"]["quality_assessment"]["score_type"]
         == "heuristic"
     )
+
+
+# ---------------------------------------------------------
+# Code review API tests
+# ---------------------------------------------------------
 
 def test_optimize_endpoint_returns_code_review():
     response = client.post(
@@ -424,7 +531,6 @@ def test_optimize_endpoint_returns_code_review():
     assert "total_findings" in review
     assert "severity_breakdown" in review
     assert "findings" in review
-
     assert review["total_findings"] >= 1
 
     assert any(
@@ -469,11 +575,12 @@ def test_analyze_project_includes_code_review():
 
     assert "code_review" in optimization
     assert optimization["code_review"]["total_findings"] >= 1
-    assert isinstance(
-        optimization["code_review"]["findings"],
-        list
-    )
+    assert isinstance(optimization["code_review"]["findings"], list)
 
+
+# ---------------------------------------------------------
+# Quality dashboard API tests
+# ---------------------------------------------------------
 
 def test_optimize_endpoint_returns_quality_dashboard():
     response = client.post(
@@ -506,15 +613,8 @@ def test_optimize_endpoint_returns_quality_dashboard():
     assert "complexity_metrics" in dashboard
     assert "maintainability_metrics" in dashboard
 
-    assert (
-        dashboard["quality_indicators"]["score_type"]
-        == "heuristic"
-    )
-
-    assert (
-        dashboard["finding_statistics"]["total_diagnostics"]
-        >= 1
-    )
+    assert dashboard["quality_indicators"]["score_type"] == "heuristic"
+    assert dashboard["finding_statistics"]["total_diagnostics"] >= 1
 
 
 def test_analyze_project_includes_quality_dashboard():
@@ -560,7 +660,4 @@ def test_analyze_project_includes_quality_dashboard():
     assert "finding_statistics" in dashboard
     assert "code_metrics" in dashboard
 
-    assert (
-        dashboard["quality_indicators"]["score_type"]
-        == "heuristic"
-    )
+    assert dashboard["quality_indicators"]["score_type"] == "heuristic"

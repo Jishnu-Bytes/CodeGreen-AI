@@ -12,6 +12,7 @@ from analyzers.optimization_analyzer import analyze_optimization
 from analyzers.project_dependency_analyzer import (
     analyze_project_dependencies
 )
+from analyzers.auto_fix_engine import build_auto_fixes
 
 
 # Logging
@@ -20,15 +21,15 @@ logger = logging.getLogger("codegreen")
 
 
 # Upload security limits
-MAX_FILE_SIZE = 2 * 1024 * 1024       # 2 MB
+MAX_FILE_SIZE = 2 * 1024 * 1024
 MAX_PROJECT_FILES = 20
-MAX_PROJECT_SIZE = 10 * 1024 * 1024  # 10 MB
+MAX_PROJECT_SIZE = 10 * 1024 * 1024
 
 
 app = FastAPI(
     title="CodeGreen AI",
     description="AI-powered code analysis, debugging and optimization platform.",
-    version="0.9.0"
+    version="0.10.0"
 )
 
 
@@ -96,7 +97,7 @@ def internal_error_response(message: str):
 def home():
     return {
         "project": "CodeGreen AI",
-        "version": "0.9.0",
+        "version": "0.10.0",
         "message": "CodeGreen AI API is running!"
     }
 
@@ -175,6 +176,56 @@ def optimize(request: CodeRequest):
 
         return internal_error_response(
             "An internal error occurred during optimization analysis."
+        )
+
+
+@app.post("/auto-fix")
+def auto_fix(request: CodeRequest):
+    """
+    Generate proposed automatic source-code fixes.
+
+    The endpoint does not execute or write the modified code.
+    """
+
+    language = request.language.lower().strip()
+
+    if not request.code.strip():
+        return {
+            "status": "error",
+            "language": language,
+            "message": "No source code provided.",
+            "original_code": request.code,
+            "fixed_code": request.code,
+            "changes": [],
+            "diff": ""
+        }
+
+    if language != "python":
+        return {
+            "status": "not_implemented",
+            "language": language,
+            "message": (
+                "Automatic fixes currently support Python only."
+            ),
+            "original_code": request.code,
+            "fixed_code": request.code,
+            "changes": [],
+            "diff": ""
+        }
+
+    try:
+        result = build_auto_fixes(request.code)
+
+        return {
+            **result,
+            "language": language
+        }
+
+    except Exception:
+        logger.exception("Unexpected error during automatic code fixing.")
+
+        return internal_error_response(
+            "An internal error occurred while generating automatic fixes."
         )
 
 
@@ -453,8 +504,6 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                     "python",
                     project_files=project_files
                 )
-
-                # Calculate metrics only after all analyses succeed.
 
                 optimization_metrics = optimization_result.get(
                     "metrics", {}
