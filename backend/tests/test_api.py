@@ -1,10 +1,16 @@
 
+import pytest
 from fastapi.testclient import TestClient
 
+import main
 from main import app
 
-client = TestClient(app)
+client = TestClient(app, raise_server_exceptions=False)
 
+
+# ---------------------------------------------------------
+# Basic API tests
+# ---------------------------------------------------------
 
 def test_home_endpoint():
     response = client.get("/")
@@ -16,10 +22,7 @@ def test_home_endpoint():
 def test_analyze_endpoint():
     response = client.post(
         "/analyze",
-        json={
-            "code": "result = 10 + 20",
-            "language": "python"
-        }
+        json={"code": "result = 10 + 20", "language": "python"}
     )
 
     data = response.json()
@@ -32,10 +35,7 @@ def test_analyze_endpoint():
 def test_analyze_empty_code():
     response = client.post(
         "/analyze",
-        json={
-            "code": "",
-            "language": "python"
-        }
+        json={"code": "", "language": "python"}
     )
 
     data = response.json()
@@ -48,10 +48,7 @@ def test_analyze_empty_code():
 def test_analyze_unsupported_language():
     response = client.post(
         "/analyze",
-        json={
-            "code": "int main() {}",
-            "language": "c"
-        }
+        json={"code": "int main() {}", "language": "c"}
     )
 
     data = response.json()
@@ -64,10 +61,7 @@ def test_analyze_unsupported_language():
 def test_analyze_syntax_error_returns_diagnostic():
     response = client.post(
         "/analyze",
-        json={
-            "code": "def hello(",
-            "language": "python"
-        }
+        json={"code": "def hello(", "language": "python"}
     )
 
     data = response.json()
@@ -81,10 +75,7 @@ def test_analyze_syntax_error_returns_diagnostic():
 def test_runtime_check_endpoint():
     response = client.post(
         "/runtime-check",
-        json={
-            "code": "result = 10 / 0",
-            "language": "python"
-        }
+        json={"code": "result = 10 / 0", "language": "python"}
     )
 
     data = response.json()
@@ -99,10 +90,7 @@ def test_runtime_check_endpoint():
 def test_unsupported_runtime_language():
     response = client.post(
         "/runtime-check",
-        json={
-            "code": "int main() {}",
-            "language": "c"
-        }
+        json={"code": "int main() {}", "language": "c"}
     )
 
     data = response.json()
@@ -180,10 +168,7 @@ def test_analyze_project_rejects_duplicate_filenames():
                 "files",
                 (
                     "main.py",
-                    (
-                        b"from helper import calculate_price\n"
-                        b"print(calculate_price())"
-                    ),
+                    b"from helper import calculate_price\nprint(calculate_price())",
                     "text/x-python"
                 )
             )
@@ -202,22 +187,17 @@ def test_analyze_project_rejects_duplicate_filenames():
 
     duplicate_results = [
         item for item in data["results"]
-        if (
-            item["filename"] == "helper.py"
-            and item["status"] == "error"
-        )
+        if item["filename"] == "helper.py"
+        and item["status"] == "error"
     ]
 
     assert len(duplicate_results) == 1
-
     assert "Duplicate filename" in duplicate_results[0]["message"]
 
     successful_helper = next(
         item for item in data["results"]
-        if (
-            item["filename"] == "helper.py"
-            and item["status"] == "success"
-        )
+        if item["filename"] == "helper.py"
+        and item["status"] == "success"
     )
 
     assert successful_helper["optimization_analysis"]["metrics"][
@@ -225,3 +205,117 @@ def test_analyze_project_rejects_duplicate_filenames():
     ] == 0
 
     assert data["dependency_analysis"]["total_files"] == 2
+
+
+# ---------------------------------------------------------
+# Error-handling regression tests
+# ---------------------------------------------------------
+
+def test_analyze_handles_unexpected_analyzer_exception(monkeypatch):
+    def failing_analyzer(code):
+        raise RuntimeError("Internal test exception")
+
+    monkeypatch.setattr(main, "analyze_syntax", failing_analyzer)
+
+    response = client.post(
+        "/analyze",
+        json={"code": "print('hello')", "language": "python"}
+    )
+
+    assert response.status_code == 500
+
+
+def test_runtime_check_handles_unexpected_analyzer_exception(monkeypatch):
+    def failing_analyzer(code):
+        raise RuntimeError("Internal test exception")
+
+    monkeypatch.setattr(
+        main, "detect_runtime_risks", failing_analyzer
+    )
+
+    response = client.post(
+        "/runtime-check",
+        json={"code": "print('hello')", "language": "python"}
+    )
+
+    assert response.status_code == 500
+
+
+def test_optimize_handles_unexpected_analyzer_exception(monkeypatch):
+    def failing_analyzer(code, language):
+        raise RuntimeError("Internal test exception")
+
+    monkeypatch.setattr(
+        main, "analyze_optimization", failing_analyzer
+    )
+
+    response = client.post(
+        "/optimize",
+        json={"code": "print('hello')", "language": "python"}
+    )
+
+    assert response.status_code == 500
+
+
+def test_invalid_analyze_request_returns_422():
+    response = client.post(
+        "/analyze",
+        json={"language": "python"}
+    )
+
+    assert response.status_code == 422
+
+
+def test_project_analysis_continues_after_one_file_fails(monkeypatch):
+    original_analyzer = main.analyze_syntax
+
+    def selective_failure(code):
+        if "FAIL_ANALYSIS" in code:
+            raise RuntimeError("Internal test exception")
+
+        return original_analyzer(code)
+
+    monkeypatch.setattr(main, "analyze_syntax", selective_failure)
+
+    response = client.post(
+        "/analyze-project",
+        files=[
+            (
+                "files",
+                (
+                    "broken_analysis.py",
+                    b"# FAIL_ANALYSIS\nprint('first')",
+                    "text/x-python"
+                )
+            ),
+            (
+                "files",
+                (
+                    "working.py",
+                    b"print('second')",
+                    "text/x-python"
+                )
+            )
+        ]
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["successful_files"] == 1
+    assert data["failed_files"] == 1
+    assert data["status"] == "partial_success"
+
+    failed_result = next(
+        item for item in data["results"]
+        if item["filename"] == "broken_analysis.py"
+    )
+
+    successful_result = next(
+        item for item in data["results"]
+        if item["filename"] == "working.py"
+    )
+
+    assert failed_result["status"] == "error"
+    assert successful_result["status"] == "success"

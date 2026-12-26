@@ -1,8 +1,9 @@
 
+import logging
 from pathlib import PurePosixPath
-import re
 
 from fastapi import FastAPI, UploadFile, File
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from analyzers.syntax_analyzer import analyze_syntax
@@ -13,10 +14,16 @@ from analyzers.project_dependency_analyzer import (
 )
 
 
+# Logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("codegreen")
+
+
 # Upload security limits
 MAX_FILE_SIZE = 2 * 1024 * 1024       # 2 MB
 MAX_PROJECT_FILES = 20
 MAX_PROJECT_SIZE = 10 * 1024 * 1024  # 10 MB
+
 
 app = FastAPI(
     title="CodeGreen AI",
@@ -73,6 +80,18 @@ async def read_limited_file(
     return content, None
 
 
+def internal_error_response(message: str):
+    """Return a safe, consistent internal-error response."""
+
+    return JSONResponse(
+        status_code=500,
+        content={
+            "status": "error",
+            "message": message
+        }
+    )
+
+
 @app.get("/")
 def home():
     return {
@@ -104,7 +123,15 @@ def analyze(request: CodeRequest):
             "diagnostics": []
         }
 
-    return analyze_syntax(request.code)
+    try:
+        return analyze_syntax(request.code)
+
+    except Exception:
+        logger.exception("Unexpected error during code analysis.")
+
+        return internal_error_response(
+            "An internal error occurred while analyzing the code."
+        )
 
 
 @app.post("/runtime-check")
@@ -122,15 +149,33 @@ def runtime_check(request: CodeRequest):
             )
         }
 
-    return detect_runtime_risks(request.code)
+    try:
+        return detect_runtime_risks(request.code)
+
+    except Exception:
+        logger.exception("Unexpected error during runtime analysis.")
+
+        return internal_error_response(
+            "An internal error occurred during runtime-risk analysis."
+        )
 
 
 @app.post("/optimize")
 def optimize(request: CodeRequest):
-    return analyze_optimization(
-        request.code,
-        request.language
-    )
+    language = request.language.lower().strip()
+
+    try:
+        return analyze_optimization(
+            request.code,
+            language
+        )
+
+    except Exception:
+        logger.exception("Unexpected error during optimization analysis.")
+
+        return internal_error_response(
+            "An internal error occurred during optimization analysis."
+        )
 
 
 @app.post("/analyze-file")
@@ -184,9 +229,22 @@ async def analyze_file(file: UploadFile = File(...)):
                 "diagnostics": []
             }
 
+        try:
+            analysis_result = analyze_syntax(code)
+
+        except Exception:
+            logger.exception(
+                "Unexpected error analyzing uploaded file: %s",
+                normalized
+            )
+
+            return internal_error_response(
+                "An internal error occurred while analyzing the uploaded file."
+            )
+
         return {
             "filename": filename,
-            "analysis": analyze_syntax(code)
+            "analysis": analysis_result
         }
 
     finally:
@@ -351,34 +409,123 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                 "code": code
             })
 
-        # STEP 2: Analyze valid project files.
+        # STEP 2: Analyze valid project files independently.
 
         for entry in valid_project_entries:
             normalized = entry["filename"]
             code = entry["code"]
 
-            syntax_result = analyze_syntax(code)
+            try:
+                syntax_result = analyze_syntax(code)
 
-            if syntax_result.get("status") != "success":
+                if syntax_result.get("status") != "success":
+                    results.append({
+                        "filename": normalized,
+                        "status": syntax_result.get("status", "error"),
+                        "syntax_analysis": syntax_result,
+                        "runtime_analysis": {
+                            "status": "skipped",
+                            "message": (
+                                "Runtime analysis skipped because "
+                                "syntax analysis failed."
+                            ),
+                            "risks": [],
+                            "diagnostics": []
+                        },
+                        "optimization_analysis": {
+                            "status": "skipped",
+                            "message": (
+                                "Optimization analysis skipped because "
+                                "syntax analysis failed."
+                            ),
+                            "suggestions": [],
+                            "diagnostics": []
+                        }
+                    })
+
+                    failed_files += 1
+                    continue
+
+                runtime_result = detect_runtime_risks(code)
+
+                optimization_result = analyze_optimization(
+                    code,
+                    "python",
+                    project_files=project_files
+                )
+
+                # Calculate metrics only after all analyses succeed.
+
+                optimization_metrics = optimization_result.get(
+                    "metrics", {}
+                )
+
+                file_lines = optimization_metrics.get(
+                    "total_lines", 0
+                )
+                file_characters = optimization_metrics.get(
+                    "total_characters", 0
+                )
+
+                file_runtime_risks = len(
+                    runtime_result.get("risks", [])
+                )
+
+                file_optimization_findings = len(
+                    optimization_result.get("suggestions", [])
+                )
+
+                quality_report = optimization_result.get(
+                    "quality_report", {}
+                )
+
+                quality_score = quality_report.get("score")
+
+                total_lines += file_lines
+                total_characters += file_characters
+                total_runtime_risks += file_runtime_risks
+                total_optimization_findings += (
+                    file_optimization_findings
+                )
+
+                if isinstance(quality_score, (int, float)):
+                    total_quality_score += quality_score
+                    quality_score_count += 1
+
                 results.append({
                     "filename": normalized,
-                    "status": syntax_result.get("status", "error"),
+                    "status": "success",
                     "syntax_analysis": syntax_result,
+                    "runtime_analysis": runtime_result,
+                    "optimization_analysis": optimization_result
+                })
+
+                successful_files += 1
+
+            except Exception:
+                logger.exception(
+                    "Unexpected error analyzing project file: %s",
+                    normalized
+                )
+
+                results.append({
+                    "filename": normalized,
+                    "status": "error",
+                    "message": (
+                        "An internal error occurred while analyzing "
+                        "this file."
+                    ),
+                    "syntax_analysis": {
+                        "status": "error",
+                        "message": "File analysis could not be completed."
+                    },
                     "runtime_analysis": {
                         "status": "skipped",
-                        "message": (
-                            "Runtime analysis skipped because "
-                            "syntax analysis failed."
-                        ),
                         "risks": [],
                         "diagnostics": []
                     },
                     "optimization_analysis": {
                         "status": "skipped",
-                        "message": (
-                            "Optimization analysis skipped because "
-                            "syntax analysis failed."
-                        ),
                         "suggestions": [],
                         "diagnostics": []
                     }
@@ -387,56 +534,33 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                 failed_files += 1
                 continue
 
-            runtime_result = detect_runtime_risks(code)
-
-            optimization_result = analyze_optimization(
-                code,
-                "python",
-                project_files=project_files
-            )
-
-            optimization_metrics = optimization_result.get(
-                "metrics", {}
-            )
-
-            total_lines += optimization_metrics.get("total_lines", 0)
-            total_characters += optimization_metrics.get(
-                "total_characters", 0
-            )
-
-            total_runtime_risks += len(
-                runtime_result.get("risks", [])
-            )
-
-            total_optimization_findings += len(
-                optimization_result.get("suggestions", [])
-            )
-
-            quality_report = optimization_result.get(
-                "quality_report", {}
-            )
-
-            quality_score = quality_report.get("score")
-
-            if isinstance(quality_score, (int, float)):
-                total_quality_score += quality_score
-                quality_score_count += 1
-
-            results.append({
-                "filename": normalized,
-                "status": "success",
-                "syntax_analysis": syntax_result,
-                "runtime_analysis": runtime_result,
-                "optimization_analysis": optimization_result
-            })
-
-            successful_files += 1
-
         # STEP 3: Dependency analysis.
 
-        dependency_result = analyze_project_dependencies(
-            project_files
-        )
+        dependency_analysis_failed = False
+
+        try:
+            dependency_result = analyze_project_dependencies(
+                project_files
+            )
+
+        except Exception:
+            logger.exception(
+                "Unexpected error during project dependency analysis."
+            )
+
+            dependency_analysis_failed = True
+
+            dependency_result = {
+                "status": "error",
+                "message": (
+                    "Project dependency analysis could not be completed."
+                ),
+                "total_dependencies": 0,
+                "internal_dependencies": [],
+                "standard_library_imports": [],
+                "third_party_imports": [],
+                "unresolved_imports": []
+            }
 
         # STEP 4: Average quality score.
 
@@ -471,10 +595,12 @@ async def analyze_project(files: list[UploadFile] = File(...)):
 
         # STEP 6: Overall project status.
 
-        if failed_files == 0:
+        if failed_files == 0 and not dependency_analysis_failed:
             overall_status = "success"
+
         elif successful_files > 0:
             overall_status = "partial_success"
+
         else:
             overall_status = "error"
 
