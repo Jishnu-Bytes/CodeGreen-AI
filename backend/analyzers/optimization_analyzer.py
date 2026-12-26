@@ -18,6 +18,7 @@ from analyzers.unreachable_code_detector import detect_unreachable_code
 from analyzers.exception_handler_detector import detect_exception_handlers
 from analyzers.infinite_loop_detector import detect_infinite_loops
 from analyzers.quality_scorer import calculate_quality_score
+from analyzers.analysis_summary import build_analysis_summary
 
 
 def analyze_optimization(
@@ -250,7 +251,14 @@ def analyze_optimization(
         "standard_metrics": standard_metrics
     }
 
-    # 18. Normalize all findings into unified diagnostics.
+    # 18. Build deterministic analysis summary.
+    analysis_summary = build_analysis_summary(
+        metrics=metrics,
+        quality_report=quality_report,
+        suggestions=suggestions
+    )
+
+    # 19. Normalize all findings into unified diagnostics.
     diagnostics = normalize_diagnostics(suggestions)
 
     return {
@@ -259,6 +267,7 @@ def analyze_optimization(
         "message": "Optimization analysis completed.",
         "metrics": metrics,
         "quality_report": quality_report,
+        "analysis_summary": analysis_summary,
         "diagnostics": diagnostics,
         "suggestions": suggestions
     }

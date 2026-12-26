@@ -319,3 +319,79 @@ def test_project_analysis_continues_after_one_file_fails(monkeypatch):
 
     assert failed_result["status"] == "error"
     assert successful_result["status"] == "success"
+
+
+def test_optimize_endpoint_returns_analysis_summary():
+    response = client.post(
+        "/optimize",
+        json={
+            "code": (
+                "def calculate_total(price, tax):\n"
+                "    return price + tax\n"
+            ),
+            "language": "python"
+        }
+    )
+
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["status"] == "success"
+
+    assert "analysis_summary" in data
+
+    summary = data["analysis_summary"]
+
+    assert "overview" in summary
+    assert "quality_assessment" in summary
+    assert "metric_highlights" in summary
+    assert "finding_count" in summary
+    assert "key_findings" in summary
+    assert "recommended_priorities" in summary
+
+    assert summary["quality_assessment"]["score_type"] == "heuristic"
+
+    assert "cyclomatic_complexity" in (
+        summary["metric_highlights"]
+    )
+
+    assert "maintainability_index" in (
+        summary["metric_highlights"]
+    )
+
+
+def test_analyze_project_includes_analysis_summary():
+    response = client.post(
+        "/analyze-project",
+        files=[
+            (
+                "files",
+                (
+                    "main.py",
+                    b"def calculate_total(price, tax):\n    return price + tax",
+                    "text/x-python"
+                )
+            )
+        ]
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["status"] == "success"
+
+    result = next(
+        item for item in data["results"]
+        if item["filename"] == "main.py"
+    )
+
+    optimization = result["optimization_analysis"]
+
+    assert optimization["status"] == "success"
+    assert "analysis_summary" in optimization
+
+    assert (
+        optimization["analysis_summary"]["quality_assessment"]["score_type"]
+        == "heuristic"
+    )
