@@ -8,7 +8,10 @@ from analyzers.diagnostic_engine import (
 from analyzers.code_normalizer import normalize_function
 from analyzers.duplicate_block_detector import detect_duplicate_blocks
 from analyzers.inefficient_pattern_detector import detect_inefficient_patterns
-from analyzers.complexity_analyzer import analyze_complexity
+from analyzers.complexity_analyzer import (
+    analyze_complexity,
+    calculate_standard_metrics
+)
 from analyzers.unused_variable_detector import detect_unused_variables
 from analyzers.unused_function_detector import detect_unused_functions
 from analyzers.unreachable_code_detector import detect_unreachable_code
@@ -110,9 +113,12 @@ def analyze_optimization(
         if isinstance(node, ast.ClassDef)
     ]
 
+    # 5. Calculate standard software metrics.
+    standard_metrics = calculate_standard_metrics(code)
+
     suggestions = []
 
-    # 5. Duplicate function detection.
+    # 6. Duplicate function detection.
     duplicate_function_groups = {}
 
     for function in functions:
@@ -147,7 +153,7 @@ def analyze_optimization(
             "locations": group
         })
 
-    # 6. Duplicate code-block detection.
+    # 7. Duplicate code-block detection.
     duplicate_blocks = detect_duplicate_blocks(code)
 
     for group in duplicate_blocks:
@@ -170,38 +176,38 @@ def analyze_optimization(
             "locations": group["locations"]
         })
 
-    # 7. Inefficient-pattern detection.
+    # 8. Inefficient-pattern detection.
     inefficient_patterns = detect_inefficient_patterns(code)
     suggestions.extend(inefficient_patterns)
 
-    # 8. Nested-loop complexity analysis.
+    # 9. Nested-loop complexity analysis.
     complexity_suggestions = analyze_complexity(code)
     suggestions.extend(complexity_suggestions)
 
-    # 9. Unused-variable and import detection.
+    # 10. Unused-variable and import detection.
     unused_variables = detect_unused_variables(code)
     suggestions.extend(unused_variables)
 
-    # 10. Project-aware unused-function detection.
+    # 11. Project-aware unused-function detection.
     unused_functions = detect_unused_functions(
         code,
         project_files=project_files
     )
     suggestions.extend(unused_functions)
 
-    # 11. Unreachable-code detection.
+    # 12. Unreachable-code detection.
     unreachable_code = detect_unreachable_code(code)
     suggestions.extend(unreachable_code)
 
-    # 12. Exception-handling analysis.
+    # 13. Exception-handling analysis.
     exception_suggestions = detect_exception_handlers(code)
     suggestions.extend(exception_suggestions)
 
-    # 13. Infinite-loop risk detection.
+    # 14. Infinite-loop risk detection.
     infinite_loop_suggestions = detect_infinite_loops(code)
     suggestions.extend(infinite_loop_suggestions)
 
-    # 14. Add fallback when no other optimization findings exist.
+    # 15. Add fallback when no other optimization findings exist.
     optimization_findings = [
         item for item in suggestions
         if item.get("type") != "unused_function"
@@ -220,10 +226,10 @@ def analyze_optimization(
             )
         })
 
-    # 15. Calculate code-quality score.
+    # 16. Calculate code-quality score.
     quality_report = calculate_quality_score(suggestions)
 
-    # 16. Collect metrics.
+    # 17. Collect metrics.
     metrics = {
         "total_lines": total_lines,
         "code_lines": code_lines,
@@ -240,10 +246,11 @@ def analyze_optimization(
         "unused_function_count": len(unused_functions),
         "unreachable_code_count": len(unreachable_code),
         "exception_handling_issue_count": len(exception_suggestions),
-        "infinite_loop_risk_count": len(infinite_loop_suggestions)
+        "infinite_loop_risk_count": len(infinite_loop_suggestions),
+        "standard_metrics": standard_metrics
     }
 
-    # 17. Normalize all findings into unified diagnostics.
+    # 18. Normalize all findings into unified diagnostics.
     diagnostics = normalize_diagnostics(suggestions)
 
     return {
