@@ -19,6 +19,7 @@ from analyzers.exception_handler_detector import detect_exception_handlers
 from analyzers.infinite_loop_detector import detect_infinite_loops
 from analyzers.quality_scorer import calculate_quality_score
 from analyzers.analysis_summary import build_analysis_summary
+from analyzers.code_review import build_code_review
 
 
 def analyze_optimization(
@@ -261,6 +262,9 @@ def analyze_optimization(
     # 19. Normalize all findings into unified diagnostics.
     diagnostics = normalize_diagnostics(suggestions)
 
+    # 20. Build explainable code review.
+    code_review = build_code_review(diagnostics)
+
     return {
         "status": "success",
         "language": language,
@@ -268,6 +272,7 @@ def analyze_optimization(
         "metrics": metrics,
         "quality_report": quality_report,
         "analysis_summary": analysis_summary,
+        "code_review": code_review,
         "diagnostics": diagnostics,
         "suggestions": suggestions
     }

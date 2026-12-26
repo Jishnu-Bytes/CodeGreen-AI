@@ -395,3 +395,81 @@ def test_analyze_project_includes_analysis_summary():
         optimization["analysis_summary"]["quality_assessment"]["score_type"]
         == "heuristic"
     )
+
+def test_optimize_endpoint_returns_code_review():
+    response = client.post(
+        "/optimize",
+        json={
+            "code": (
+                "def calculate_total(items):\n"
+                "    total = 0\n"
+                "    for item in items:\n"
+                "        unused_value = item\n"
+                "        total += item\n"
+                "    return total\n"
+            ),
+            "language": "python"
+        }
+    )
+
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["status"] == "success"
+    assert "code_review" in data
+
+    review = data["code_review"]
+
+    assert "review_summary" in review
+    assert "total_findings" in review
+    assert "severity_breakdown" in review
+    assert "findings" in review
+
+    assert review["total_findings"] >= 1
+
+    assert any(
+        finding["type"] == "unused_variable"
+        for finding in review["findings"]
+    )
+
+
+def test_analyze_project_includes_code_review():
+    response = client.post(
+        "/analyze-project",
+        files=[
+            (
+                "files",
+                (
+                    "main.py",
+                    (
+                        b"def calculate_total(items):\n"
+                        b"    total = 0\n"
+                        b"    for item in items:\n"
+                        b"        unused_value = item\n"
+                        b"        total += item\n"
+                        b"    return total"
+                    ),
+                    "text/x-python"
+                )
+            )
+        ]
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+    assert data["status"] == "success"
+
+    result = next(
+        item for item in data["results"]
+        if item["filename"] == "main.py"
+    )
+
+    optimization = result["optimization_analysis"]
+
+    assert "code_review" in optimization
+    assert optimization["code_review"]["total_findings"] >= 1
+    assert isinstance(
+        optimization["code_review"]["findings"],
+        list
+    )
