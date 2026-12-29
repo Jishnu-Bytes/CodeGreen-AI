@@ -1,4 +1,3 @@
-
 import logging
 from pathlib import PurePosixPath
 
@@ -20,7 +19,8 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("codegreen")
 
 
-# Upload security limits
+# Source-code and upload security limits
+MAX_CODE_SIZE = 2 * 1024 * 1024
 MAX_FILE_SIZE = 2 * 1024 * 1024
 MAX_PROJECT_FILES = 20
 MAX_PROJECT_SIZE = 10 * 1024 * 1024
@@ -36,6 +36,26 @@ app = FastAPI(
 class CodeRequest(BaseModel):
     code: str
     language: str = "python"
+
+
+def code_size_error_response(code: str):
+    """Reject source code larger than the configured UTF-8 byte limit."""
+
+    code_size = len(code.encode("utf-8"))
+
+    if code_size > MAX_CODE_SIZE:
+        return JSONResponse(
+            status_code=413,
+            content={
+                "status": "error",
+                "message": (
+                    f"Source code exceeds the maximum allowed size "
+                    f"of {MAX_CODE_SIZE} bytes."
+                )
+            }
+        )
+
+    return None
 
 
 def validate_filename(filename: str) -> tuple[bool, str, str]:
@@ -104,6 +124,10 @@ def home():
 
 @app.post("/analyze")
 def analyze(request: CodeRequest):
+    size_error = code_size_error_response(request.code)
+    if size_error is not None:
+        return size_error
+
     language = request.language.lower().strip()
 
     if not request.code.strip():
@@ -137,6 +161,10 @@ def analyze(request: CodeRequest):
 
 @app.post("/runtime-check")
 def runtime_check(request: CodeRequest):
+    size_error = code_size_error_response(request.code)
+    if size_error is not None:
+        return size_error
+
     language = request.language.lower().strip()
 
     if language != "python":
@@ -163,6 +191,10 @@ def runtime_check(request: CodeRequest):
 
 @app.post("/optimize")
 def optimize(request: CodeRequest):
+    size_error = code_size_error_response(request.code)
+    if size_error is not None:
+        return size_error
+
     language = request.language.lower().strip()
 
     try:
@@ -181,6 +213,10 @@ def optimize(request: CodeRequest):
 
 @app.post("/auto-fix")
 def auto_fix(request: CodeRequest):
+    size_error = code_size_error_response(request.code)
+    if size_error is not None:
+        return size_error
+
     """
     Generate proposed automatic source-code fixes.
 
@@ -676,3 +712,4 @@ async def analyze_project(files: list[UploadFile] = File(...)):
     finally:
         for file in files:
             await file.close()
+            
