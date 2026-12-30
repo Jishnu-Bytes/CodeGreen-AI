@@ -195,3 +195,17 @@ def test_project_rejects_total_size_over_limit():
     assert data["files_received"] == 6
     assert data["successful_files"] == 5
     assert data["failed_files"] == 1
+
+def test_project_rejects_unicode_equivalent_filenames():
+    files = [
+        ("files", ("caf\u00e9.py", b"x = 1", "text/x-python")),
+        ("files", ("cafe\u0301.py", b"y = 2", "text/x-python")),
+    ]
+
+    response = client.post("/analyze-project", files=files)
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["files_received"] == 2
+    assert data["successful_files"] == 1
+    assert data["failed_files"] == 1

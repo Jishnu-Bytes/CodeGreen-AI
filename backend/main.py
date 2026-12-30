@@ -1,4 +1,5 @@
 import logging
+import unicodedata
 from pathlib import PurePosixPath
 
 from fastapi import FastAPI, UploadFile, File
@@ -64,7 +65,9 @@ def validate_filename(filename: str) -> tuple[bool, str, str]:
     if not filename:
         return False, "", "Filename is required."
 
+    # Normalize path separators first, then canonicalize Unicode.
     normalized = filename.replace("\\", "/")
+    normalized = unicodedata.normalize("NFC", normalized)
 
     if (
         "\x00" in normalized
@@ -416,6 +419,8 @@ async def analyze_project(files: list[UploadFile] = File(...)):
                 failed_files += 1
                 continue
 
+            # NFC normalization in validate_filename ensures canonically
+            # equivalent Unicode names share the same case-insensitive key.
             filename_key = normalized.casefold()
 
             if filename_key in seen_filenames:
@@ -712,4 +717,3 @@ async def analyze_project(files: list[UploadFile] = File(...)):
     finally:
         for file in files:
             await file.close()
-            
