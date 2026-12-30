@@ -68,3 +68,57 @@ def test_upload_python_file_with_syntax_error():
     assert data["filename"] == "invalid.py"
     assert data["analysis"]["status"] == "syntax_error"
     assert data["analysis"]["diagnostics"][0]["code"] == "PY000"
+
+MAX_FILE_SIZE = 2 * 1024 * 1024
+
+
+def test_upload_oversized_python_file():
+    content = b"x = 1\n" + b" " * MAX_FILE_SIZE
+
+    response = client.post(
+        "/analyze-file",
+        files={"file": ("large.py", content, "text/x-python")}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "error"
+    assert "size limit" in response.json()["message"]
+
+
+def test_upload_file_with_invalid_utf8():
+    response = client.post(
+        "/analyze-file",
+        files={
+            "file": ("invalid.py", b"\xff\xfe\xfa", "text/x-python")
+        }
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "error"
+    assert response.json()["message"] == "File must use UTF-8 encoding."
+
+
+def test_upload_rejects_path_traversal_filename():
+    response = client.post(
+        "/analyze-file",
+        files={
+            "file": ("../evil.py", b"x = 1", "text/x-python")
+        }
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "error"
+    assert response.json()["message"] == "Invalid file path."
+
+
+def test_upload_file_at_exact_size_limit():
+    prefix = b"x = 1\n"
+    content = prefix + b" " * (MAX_FILE_SIZE - len(prefix))
+
+    response = client.post(
+        "/analyze-file",
+        files={"file": ("boundary.py", content, "text/x-python")}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["analysis"]["status"] == "success"

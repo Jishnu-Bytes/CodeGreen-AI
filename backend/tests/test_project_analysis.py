@@ -89,3 +89,68 @@ def test_project_aggregates_metrics():
     assert metrics["total_characters"] > 0
     assert metrics["total_runtime_risks"] >= 0
     assert metrics["total_optimization_findings"] >= 0
+
+def test_project_rejects_more_than_20_files():
+    files = [
+        (
+            "files",
+            (f"file_{i}.py", b"x = 1", "text/x-python")
+        )
+        for i in range(21)
+    ]
+
+    response = client.post("/analyze-project", files=files)
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["status"] == "error"
+    assert data["files_received"] == 21
+    assert data["files_analyzed"] == 0
+
+
+def test_project_accepts_exactly_20_files():
+    files = [
+        (
+            "files",
+            (f"file_{i}.py", b"x = 1", "text/x-python")
+        )
+        for i in range(20)
+    ]
+
+    response = client.post("/analyze-project", files=files)
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["files_received"] == 20
+    assert data["successful_files"] == 20
+
+
+def test_project_rejects_duplicate_filenames():
+    files = [
+        ("files", ("main.py", b"x = 1", "text/x-python")),
+        ("files", ("main.py", b"y = 2", "text/x-python")),
+    ]
+
+    response = client.post("/analyze-project", files=files)
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["failed_files"] == 1
+    assert data["successful_files"] == 1
+
+
+def test_project_rejects_path_traversal_filename():
+    files = [
+        (
+            "files",
+            ("../outside.py", b"x = 1", "text/x-python")
+        )
+    ]
+
+    response = client.post("/analyze-project", files=files)
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["failed_files"] == 1
+    assert data["results"][0]["status"] == "error"
+    assert data["results"][0]["message"] == "Invalid file path."
