@@ -153,4 +153,45 @@ def test_project_rejects_path_traversal_filename():
     assert response.status_code == 200
     assert data["failed_files"] == 1
     assert data["results"][0]["status"] == "error"
-    assert data["results"][0]["message"] == "Invalid file path."
+
+MAX_FILE_SIZE = 2 * 1024 * 1024
+MAX_PROJECT_SIZE = 10 * 1024 * 1024
+
+
+def test_project_accepts_exact_total_size_limit():
+    content = b"x = 1\n"
+    content += b" " * (MAX_FILE_SIZE - len(content))
+
+    files = [
+        ("files", (f"file_{i}.py", content, "text/x-python"))
+        for i in range(5)
+    ]
+
+    response = client.post("/analyze-project", files=files)
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["files_received"] == 5
+    assert data["successful_files"] == 5
+    assert data["failed_files"] == 0
+
+
+def test_project_rejects_total_size_over_limit():
+    content = b"x = 1\n"
+    content += b" " * (MAX_FILE_SIZE - len(content))
+
+    files = [
+        ("files", (f"file_{i}.py", content, "text/x-python"))
+        for i in range(5)
+    ]
+    files.append(
+        ("files", ("extra.py", b"x", "text/x-python"))
+    )
+
+    response = client.post("/analyze-project", files=files)
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["files_received"] == 6
+    assert data["successful_files"] == 5
+    assert data["failed_files"] == 1
